@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Setup</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1rem }
+  h1 { font-size: 1.4rem } h2 { font-size: 1rem; margin: 1.5rem 0 .4rem }
+  pre { padding: .8rem; border: 1px solid #8886; border-radius: 6px; overflow-x: auto; user-select: all; margin: 0 }
+  #status { margin-top: 2.5rem; font-size: .9rem; opacity: .75 }
+  #status.bad { opacity: 1; color: #d22; font-weight: 600 }
+  input, button { font: inherit; padding: .4rem .6rem }
+</style>
+<h1>Setup</h1>
+<div id="main">
+  <form id="f">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" autofocus required>
+    <button>Open</button>
+    <p id="msg" role="status"></p>
+  </form>
+</div>
+<p id="status"></p>
+<script>
+// status.json is written by the publish job: on success with the site, on failure by itself.
+(async () => {
+  const el = document.getElementById('status');
+  const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const show = (text, bad) => { el.textContent = text; el.className = bad ? 'bad' : ''; };
+  try {
+    const r = await fetch('status.json?' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw 0;
+    const s = await r.json();
+    if (!s.ok) show(`Last update FAILED at the ${s.failed} step, ${when(s.checked)}. This page still has the version from ${when(s.live)}.`, true);
+    else if (Date.now() - new Date(s.checked) > 9 * 864e5) show(`Updates have stopped running. Last one was ${when(s.checked)}; it should run at least weekly.`, true);
+    else show(`Up to date. Last update passed ${when(s.checked)}.`);
+  } catch { show("Couldn't load the update status.", true); }
+})();
+
+// page.enc is encrypted with the password, so there is nothing to see without it.
+const $ = id => document.getElementById(id);
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  $('msg').textContent = 'Checking...';
+  let raw;
+  try {
+    const r = await fetch('page.enc', { cache: 'no-cache' });
+    if (!r.ok) throw 0;
+    raw = new Uint8Array(await r.arrayBuffer());
+  } catch { $('msg').textContent = "Couldn't load the page. Try again."; return; }
+  try {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode($('pw').value), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: raw.slice(8, 16), iterations: 600000 }, base, 384);
+    const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-CBC', false, ['decrypt']);
+    const html = new TextDecoder('utf-8', { fatal: true }).decode(
+      await crypto.subtle.decrypt({ name: 'AES-CBC', iv: bits.slice(32) }, key, raw.slice(16)));
+    if (!html.startsWith('<p>')) throw 0;
+    $('main').innerHTML = html;
+  } catch { $('msg').textContent = 'Wrong password.'; $('pw').select(); }
+};
+</script>
+</html>
